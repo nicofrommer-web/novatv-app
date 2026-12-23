@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>NovaTV — IPTV Player</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0a0a0a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icon-512.png">
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+  <style>
+    :root {
+      --bg: #0a0a0a;
+      --card: #1a1a1a;
+      --accent: #e8a317;
+      --text: #ffffff;
+      --muted: #888;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; }
+    .screen { height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 16px; display: flex; align-items: center; gap: 12px; background: #111; border-bottom: 1px solid #222; }
+    .logo { width: 28px; height: 28px; background: var(--accent); border-radius: 6px; }
+    h1 { font-size: 20px; font-weight: 700; }
+    h1 span { color: var(--accent); }
+    .subtitle { color: var(--muted); font-size: 13px; }
+    .content { flex: 1; overflow-y: auto; padding: 16px; }
+    input, button { width: 100%; padding: 14px; border-radius: 12px; border: none; font-size: 16px; }
+    input { background: #222; color: white; margin: 12px 0; }
+    button { background: var(--accent); color: black; font-weight: 600; cursor: pointer; }
+    button:active { opacity: 0.8; }
+    .channel { padding: 14px; background: var(--card); border-radius: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .channel:active { background: #252525; }
+    .player-container { position: relative; background: black; }
+    video { width: 100%; max-height: 40vh; background: black; }
+    .controls { padding: 12px; display: flex; gap: 12px; align-items: center; }
+    .progress { flex: 1; height: 6px; background: #333; border-radius: 3px; }
+    .progress-bar { height: 100%; background: var(--accent); width: 0%; border-radius: 3px; }
+    .hidden { display: none; }
+    #channelList { display: flex; flex-direction: column; }
+  </style>
+</head>
+<body>
+  <div id="playlistScreen" class="screen">
+    <header>
+      <div class="logo"></div>
+      <div>
+        <h1>Nov<span>a</span>TV</h1>
+        <div class="subtitle">Dein IPTV. Deine Regeln.</div>
+      </div>
+    </header>
+    <div class="content">
+      <label>PLAYLIST-URL (M3U)</label>
+      <input id="playlistUrl" type="url" placeholder="https://..." value="https://iptv-org.github.io/iptv/index.m3u">
+      <button onclick="loadPlaylist()">Laden</button>
+      <p style="margin-top:20px; color:#666; font-size:13px;">Oder lade eine lokale .m3u Datei:</p>
+      <input type="file" id="fileInput" accept=".m3u,.m3u8" onchange="loadFile(event)" style="margin-top:8px;">
+    </div>
+  </div>
+
+  <div id="listScreen" class="screen hidden">
+    <header>
+      <div class="logo"></div>
+      <h1>Nov<span>a</span>TV</h1>
+      <input id="search" placeholder="Suche..." oninput="filterChannels()" style="flex:1; margin:0; padding:8px;">
+    </header>
+    <div class="content" id="channelList"></div>
+  </div>
+
+  <div id="playerScreen" class="screen hidden">
+    <div class="player-container">
+      <video id="video" controls playsinline></video>
+    </div>
+    <div class="controls">
+      <button onclick="togglePlay()" style="width:auto; padding:12px 20px;">▶/⏸</button>
+      <div class="progress"><div class="progress-bar" id="progress"></div></div>
+      <button onclick="showList()" style="width:auto; padding:12px 20px;">Liste</button>
+    </div>
+    <div class="content">
+      <h2 id="currentChannel">Kanal</h2>
+      <p id="currentGroup" style="color:#888;"></p>
+    </div>
+  </div>
+
+  <script>
+    let channels = [];
+    let currentHls = null;
+
+    async function loadPlaylist() {
+      const url = document.getElementById('playlistUrl').value.trim();
+      if (!url) return alert('Bitte URL eingeben');
+      try {
+        const res = await fetch(url);
+        const text = await res.text();
+        parseM3U(text);
+        showList();
+      } catch (e) {
+        alert('Fehler beim Laden: ' + e.message);
+      }
+    }
+
+    function loadFile(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        parseM3U(reader.result);
+        showList();
+      };
+      reader.readAsText(file);
+    }
+
+    function parseM3U(text) {
+      channels = [];
+      const lines = text.split('\n');
+      let current = {};
+      for (let line of lines) {
+        line = line.trim();
+        if (line.startsWith('#EXTINF')) {
+          const nameMatch = line.match(/,(.*)$/);
+          const groupMatch = line.match(/group-title="([^"]*)"/);
+          current.name = nameMatch ? nameMatch[1] : 'Unbekannt';
+          current.group = groupMatch ? groupMatch[1] : 'Allgemein';
+        } else if (line && !line.startsWith('#')) {
+          current.url = line;
+          channels.push({...current});
+          current = {};
+        }
+      }
+    }
+
+    function showList() {
+      document.getElementById('playlistScreen').classList.add('hidden');
+      document.getElementById('playerScreen').classList.add('hidden');
+      document.getElementById('listScreen').classList.remove('hidden');
+      renderChannels(channels);
+    }
+
+    function renderChannels(list) {
+      const container = document.getElementById('channelList');
+      container.innerHTML = list.map((ch, i) => `
+        <div class="channel" onclick="playChannel(${i})">
+          <div>
+            <strong>${ch.name}</strong><br>
+            <small style="color:#888">${ch.group}</small>
+          </div>
+          <span style="color:var(--accent)">▶</span>
+        </div>
+      `).join('');
+    }
+
+    function filterChannels() {
+      const q = document.getElementById('search').value.toLowerCase();
+      const filtered = channels.filter(ch => ch.name.toLowerCase().includes(q) || ch.group.toLowerCase().includes(q));
+      renderChannels(filtered);
+    }
+
+    function playChannel(index) {
+      const ch = channels[index];
+      document.getElementById('currentChannel').textContent = ch.name;
+      document.getElementById('currentGroup').textContent = ch.group;
+      document.getElementById('listScreen').classList.add('hidden');
+      document.getElementById('playerScreen').classList.remove('hidden');
+
+      const video = document.getElementById('video');
+      if (currentHls) currentHls.destroy();
+
+      if (Hls.isSupported()) {
+        currentHls = new Hls();
+        currentHls.loadSource(ch.url);
+        currentHls.attachMedia(video);
+        currentHls.on(Hls.Events.MANIFEST_PARSED, () => video.play());
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = ch.url;
+        video.play();
+      }
+    }
+
+    function togglePlay() {
+      const v = document.getElementById('video');
+      v.paused ? v.play() : v.pause();
+    }
+
+    setInterval(() => {
+      const v = document.getElementById('video');
+      if (v.duration) {
+        document.getElementById('progress').style.width = (v.currentTime / v.duration * 100) + '%';
+      }
+    }, 500);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js');
+    }
+  </script>
+</body>
+</html>
